@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel Operador — Monitor IoT de Agua</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1200px; margin: 0 auto; display: grid; gap: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .card-header h2 { margin: 0; }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    }
+    .online { background: rgba(34,197,94,.15); color: var(--green); border: 1px solid var(--green); }
+    .offline { background: rgba(239,68,68,.15); color: var(--red); border: 1px solid var(--red); }
+    .link-user { background: rgba(56,189,248,.12); color: var(--accent); border: 1px solid var(--accent); }
+
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .metric { font-size: 1.85rem; font-weight: 700; margin: 4px 0 0; }
+    .sub { color: var(--muted); font-size: 0.84rem; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+    label.inline { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 0.88rem; cursor: pointer; }
+    input, select {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; width: 100%;
+    }
+    input[type="checkbox"] { width: auto; accent-color: var(--accent); }
+
+    button {
+      border: none; border-radius: 8px; padding: 10px 14px; font-weight: 600;
+      cursor: pointer; font-size: 0.9rem; transition: opacity .15s;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-open { background: var(--green); color: #052e16; }
+    .btn-close { background: var(--red); color: #fff; }
+    .btn-save { background: var(--accent); color: #082f49; }
+    .btn-sm { padding: 5px 10px; font-size: 0.78rem; background: var(--border); color: var(--text); }
+    .btn-del { padding: 5px 10px; font-size: 0.78rem; background: rgba(239,68,68,.2); color: var(--red); }
+
+    .days-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .day-chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+      border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+      font-size: 0.8rem; color: var(--text); cursor: pointer;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; }
+    .table-wrap { overflow-x: auto; }
+
+    .tag { padding: 3px 8px; border-radius: 6px; font-size: 0.74rem; font-weight: 700; background: rgba(56,189,248,.15); color: var(--accent); }
+    .tag-ok { background: rgba(34,197,94,.16); color: var(--green); }
+    .tag-warn { background: rgba(245,158,11,.18); color: var(--amber); }
+    .tag-err { background: rgba(239,68,68,.18); color: var(--red); }
+    .tag-op { background: rgba(168,85,247,.18); color: var(--purple); }
+
+    .chart-box { position: relative; height: 240px; }
+    .chart-legend { display: flex; gap: 14px; font-size: 0.78rem; color: var(--muted); margin-top: 8px; }
+    .hidden { display: none !important; }
+    .actions-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 id="nodo-titulo">Panel Operador — ducha_1</h1>
+        <div class="sub" id="ultima-conexion">Última conexión: --</div>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <a href="index.html" class="badge link-user">↗ Vista Usuario</a>
+        <span id="badge-estado" class="badge offline">● Desconectado</span>
+      </div>
+    </header>
+
+    <!-- Métricas -->
+    <div class="grid-4">
+      <div class="card">
+        <div class="sub">Caudal actual</div>
+        <div class="metric"><span id="caudal-actual">0.00</span> <small style="font-size:.95rem">L/min</small></div>
+        <div class="sub" id="estado-fisico">Válvula física: --</div>
+      </div>
+      <div class="card">
+        <div class="sub">Sesión en curso</div>
+        <div class="metric"><span id="vol-curso">0.00</span> <small style="font-size:.95rem">L</small></div>
+        <div class="sub" id="bloqueo-actual">Bloqueo: Ninguno</div>
+      </div>
+      <div class="card">
+        <div class="sub">Consumo de hoy</div>
+        <div class="metric"><span id="litros-hoy">0.00</span> <small style="font-size:.95rem">L</small></div>
+        <div class="sub" id="sesiones-hoy">0 sesiones hoy</div>
+      </div>
+      <div class="card">
+        <div class="sub">Límite / Cuota diaria</div>
+        <div class="metric"><span id="limite-resumen">--</span> <small style="font-size:.95rem">L</small></div>
+        <div class="sub" id="cuota-resumen">Cuota diaria: Sin límite</div>
+      </div>
+    </div>
+
+    <!-- Control directo + Gráfica continua -->
+    <div class="grid-2">
+      <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+        <h2>Control Directo (Pruebas)</h2>
+        <button id="btn-valvula" class="btn-open" onclick="alternarValvula()">Abrir Válvula</button>
+        <label class="inline">
+          <input type="checkbox" id="chk-override" checked />
+          Abrir en <strong>Modo Operador</strong> (ignora horario, cuota y cooldown)
+        </label>
+        <div class="sub" id="estado-orden">Orden en nube: --</div>
+        <hr style="border:0; border-top:1px solid var(--border); width:100%;" />
+        <label class="inline">
+          <input type="checkbox" id="chk-pausa-rutinas" onchange="togglePausaRutinas()" />
+          <strong>Pausar todas las rutinas</strong> (Modo vacaciones)
+        </label>
+        <div class="sub">Cuando está activo, el ESP32 suspende disparos automáticos sin borrar tus rutinas.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Caudal en Tiempo Real (L/min)</h2>
+          <button class="btn-sm" onclick="inicializarGrafica()">Limpiar</button>
+        </div>
+        <div class="chart-box"><canvas id="grafica-caudal"></canvas></div>
+        <div class="chart-legend">
+          <span><strong style="color:var(--accent)">━━</strong> Nodo en línea</span>
+          <span><strong style="color:#64748b">┄┄</strong> Nodo desconectado</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Políticas globales (regla_control) -->
+    <div class="card">
+      <h2>Políticas de Acceso y Seguridad (Usuario Tercero)</h2>
+      <div class="form-grid">
+        <label>Límite por sesión (L)
+          <input type="number" id="pol-limite" step="0.5" min="0.5" />
+        </label>
+        <label>Tiempo máx. sesión (seg)
+          <input type="number" id="pol-tiempo" step="10" min="10" />
+        </label>
+        <label>Hora inicio permitida
+          <input type="time" id="pol-hora-ini" />
+        </label>
+        <label>Hora fin permitida
+          <input type="time" id="pol-hora-fin" />
+        </label>
+        <label>Cuota diaria (L, vacío = sin tope)
+          <input type="number" id="pol-cuota" step="1" min="1" placeholder="Sin límite" />
+        </label>
+        <label>Cooldown tras corte (seg)
+          <input type="number" id="pol-cooldown" step="10" min="0" />
+        </label>
+        <label>Ventana de pausa (seg)
+          <input type="number" id="pol-pausa" step="5" min="0" />
+        </label>
+        <label>Corte sin flujo (seg, 0 = off)
+          <input type="number" id="pol-sin-flujo" step="1" min="0" />
+        </label>
+      </div>
+      <div class="actions-row">
+        <button class="btn-save" onclick="guardarPoliticas()">Guardar Políticas</button>
+        <button class="btn-sm" onclick="limpiarBloqueos()">Limpiar horario y cuota</button>
+        <span id="msg-politicas" class="sub"></span>
+      </div>
+    </div>
+
+    <!-- Laboratorio de Rutinas -->
+    <div class="card">
+      <h2>Laboratorio de Rutinas Programadas</h2>
+      <div class="form-grid">
+        <label>Nombre de rutina
+          <input type="text" id="rut-nombre" placeholder="Ej. Dosis mañana 10L" />
+        </label>
+        <label>Tipo de disparo
+          <select id="rut-tipo" onchange="actualizarCamposRutina()">
+            <option value="HORARIO">HORARIO (Hora fija + litros/tiempo/fin)</option>
+            <option value="INTERVALO">INTERVALO (Cada X minutos)</option>
+            <option value="PULSOS">PULSOS (Ciclos con descanso)</option>
+            <option value="UNICA">UNICA (Una sola fecha y hora)</option>
+          </select>
+        </label>
+        <label id="wrap-fecha" class="hidden">Fecha única
+          <input type="date" id="rut-fecha" />
+        </label>
+        <label id="wrap-hora-ini">Hora inicio
+          <input type="time" id="rut-hora-ini" value="07:00" />
+        </label>
+        <label id="wrap-hora-fin">Hora fin (opcional)
+          <input type="time" id="rut-hora-fin" />
+        </label>
+        <label id="wrap-intervalo" class="hidden">Cada cuántos min
+          <input type="number" id="rut-intervalo" min="1" placeholder="Ej. 240 (4h)" />
+        </label>
+        <label id="wrap-litros">Límite litros (opcional)
+          <input type="number" id="rut-litros" step="0.5" min="0.5" placeholder="Ej. 10" />
+        </label>
+        <label id="wrap-duracion">Duración máx. seg (opcional)
+          <input type="number" id="rut-duracion" step="5" min="5" placeholder="Ej. 300" />
+        </label>
+        <label id="wrap-descanso" class="hidden">Descanso entre pulsos (seg)
+          <input type="number" id="rut-descanso" min="5" placeholder="Ej. 15" />
+        </label>
+        <label id="wrap-rep" class="hidden">Repeticiones
+          <input type="number" id="rut-rep" min="1" value="3" />
+        </label>
+      </div>
+
+      <div id="wrap-dias" style="margin-top:12px;">
+        <div class="sub">Días activos:</div>
+        <div class="days-row">
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="1" checked /> Lun</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="2" checked /> Mar</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="3" checked /> Mié</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="4" checked /> Jue</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="5" checked /> Vie</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="6" checked /> Sáb</label>
+          <label class="day-chip"><input type="checkbox" class="chk-dia" value="7" checked /> Dom</label>
+        </div>
+      </div>
+
+      <div class="actions-row" style="margin-bottom:16px;">
+        <button class="btn-save" onclick="crearRutina()">+ Agregar Rutina</button>
+        <span class="sub">Tip: en modo HORARIO puedes poner litros Y duración juntos para cierre híbrido (lo que ocurra primero).</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Activa</th>
+              <th>Nombre</th>
+              <th>Tipo</th>
+              <th>Programación</th>
+              <th>Condición de cierre</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-rutinas">
+            <tr><td colspan="6" class="sub">Cargando rutinas...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Historial de sesiones -->
+    <div class="card">
+      <h2>Historial de Sesiones (Auditoría)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha y hora</th>
+              <th>Origen</th>
+              <th>Volumen (L)</th>
+              <th>Duración (s)</th>
+              <th>Caudal prom.</th>
+              <th>Motivo cierre</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-sesiones">
+            <tr><td colspan="6" class="sub">Sin sesiones registradas todavía.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Alertas -->
+    <div class="card">
+      <h2>Alertas del Sistema</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Tipo</th>
+              <th>Detalle</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-alertas">
+            <tr><td colspan="4" class="sub">Sin alertas.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- REEMPLAZA CON TUS CREDENCIALES DE SUPABASE ---
+    const SUPABASE_URL = "https://TU-PROYECTO.supabase.co";
+    const SUPABASE_KEY = "TU_LLAVE_PUBLICA";
+    const NODO_ID = "ducha_1";
+    const SENSOR_ID = 1;
+
+    const INTERVALO_GRAFICA_MS = 2000;
+    const MAX_PUNTOS_GRAFICA = 30;
+    const TIMEOUT_LECTURA_MS = 10000;
+
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let estadoControl = null;
+    let ultimaConexionISO = null;
+    let caudalEnVivo = 0.0;
+    let ultimaLecturaRecibidaMs = 0;
+    let estadosOnline = [];
+
+    const NOMBRES_DIAS = { 1: "L", 2: "M", 3: "Mi", 4: "J", 5: "V", 6: "S", 7: "D" };
+
+    // --- GRÁFICA CONTINUA ---
+    const ctx = document.getElementById("grafica-caudal").getContext("2d");
+    const grafica = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [{
+          label: "Caudal (L/min)",
+          data: [],
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.15)",
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          fill: true,
+          tension: 0.25,
+          segment: {
+            borderColor: (seg) => estadosOnline[seg.p1DataIndex] ? "#38bdf8" : "#64748b",
+            borderDash: (seg) => estadosOnline[seg.p1DataIndex] ? [] : [5, 5],
+            backgroundColor: (seg) => estadosOnline[seg.p1DataIndex]
+              ? "rgba(56, 189, 248, 0.15)"
+              : "rgba(100, 116, 139, 0.08)"
+          }
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: {
+          x: { ticks: { color: "#94a3b8", maxTicksLimit: 6 }, grid: { color: "#334155" } },
+          y: { beginAtZero: true, suggestedMax: 12, ticks: { color: "#94a3b8" }, grid: { color: "#334155" } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    function formatoFecha(iso) { return iso ? new Date(iso).toLocaleString("es-MX", { hour12: false }) : "--"; }
+    function formatoHora(f) { return new Date(f).toLocaleTimeString("es-MX", { hour12: false }); }
+    function numONull(val) { const n = parseFloat(val); return isNaN(n) ? null : n; }
+    function intONull(val) { const n = parseInt(val, 10); return isNaN(n) ? null : n; }
+    function txtONull(val) { return val && val.trim() !== "" ? val.trim() : null; }
+
+    function estaNodoEnLinea() {
+      const ahora = Date.now();
+      const porHb = ultimaConexionISO && ((ahora - new Date(ultimaConexionISO).getTime()) <= 25000);
+      const porLectura = (ahora - ultimaLecturaRecibidaMs) <= 15000;
+      return Boolean(porHb || porLectura);
+    }
+
+    function actualizarIndicadorConexion() {
+      const badge = document.getElementById("badge-estado");
+      document.getElementById("ultima-conexion").textContent = "Última conexión: " + formatoFecha(ultimaConexionISO);
+      if (estaNodoEnLinea()) {
+        badge.className = "badge online";
+        badge.textContent = "● En línea";
+      } else {
+        badge.className = "badge offline";
+        badge.textContent = "● Desconectado";
+      }
+    }
+
+    function inicializarGrafica() {
+      const ahora = Date.now();
+      const online = estaNodoEnLinea();
+      grafica.data.labels = [];
+      grafica.data.datasets[0].data = [];
+      estadosOnline = [];
+      for (let i = MAX_PUNTOS_GRAFICA - 1; i >= 0; i--) {
+        grafica.data.labels.push(formatoHora(ahora - i * INTERVALO_GRAFICA_MS));
+        grafica.data.datasets[0].data.push(0);
+        estadosOnline.push(online && i === 0);
+      }
+      grafica.update("none");
+    }
+
+    function tickGrafica() {
+      const ahora = Date.now();
+      const online = estaNodoEnLinea();
+      if (!online || (ahora - ultimaLecturaRecibidaMs) > TIMEOUT_LECTURA_MS) caudalEnVivo = 0.0;
+      const valor = online ? caudalEnVivo : 0.0;
+      document.getElementById("caudal-actual").textContent = valor.toFixed(2);
+      grafica.data.labels.push(formatoHora(ahora));
+      grafica.data.datasets[0].data.push(valor);
+      estadosOnline.push(online);
+      if (grafica.data.labels.length > MAX_PUNTOS_GRAFICA) {
+        grafica.data.labels.shift();
+        grafica.data.datasets[0].data.shift();
+        estadosOnline.shift();
+      }
+      grafica.update("none");
+      actualizarIndicadorConexion();
+    }
+
+    // --- CARGA DE DATOS ---
+    async function cargarControl() {
+      const { data, error } = await db
+        .from("vista_control_nodo")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .single();
+      if (error || !data) return;
+
+      estadoControl = data;
+      ultimaConexionISO = data.ultima_conexion;
+
+      document.getElementById("nodo-titulo").textContent = `Panel Operador — ${data.nombre} (${data.nodo_id})`;
+      document.getElementById("estado-fisico").textContent = "Válvula física: " + (data.estado_actual ? "ABIERTA" : "CERRADA");
+      document.getElementById("vol-curso").textContent = Number(data.volumen_sesion_actual || 0).toFixed(2);
+      document.getElementById("bloqueo-actual").textContent = "Bloqueo: " + (data.motivo_bloqueo || "Ninguno");
+      document.getElementById("limite-resumen").textContent = data.limite_litros;
+      document.getElementById("cuota-resumen").textContent =
+        data.cuota_diaria_litros ? `Cuota diaria: ${data.cuota_diaria_litros} L` : "Cuota diaria: Sin límite";
+
+      document.getElementById("estado-orden").textContent =
+        `Orden en nube: ${data.valvula_activa ? "ABRIR" : "CERRAR"}` +
+        (data.modo_operador ? " (Modo Operador)" : " (Modo Usuario)");
+
+      const btn = document.getElementById("btn-valvula");
+      btn.textContent = data.valvula_activa ? "Cerrar Válvula" : "Abrir Válvula";
+      btn.className = data.valvula_activa ? "btn-close" : "btn-open";
+
+      // Rellenar formulario de políticas
+      document.getElementById("pol-limite").value = data.limite_litros ?? 40;
+      document.getElementById("pol-tiempo").value = data.tiempo_max_seg ?? 900;
+      document.getElementById("pol-hora-ini").value = data.hora_inicio_permitida ? data.hora_inicio_permitida.slice(0, 5) : "";
+      document.getElementById("pol-hora-fin").value = data.hora_fin_permitida ? data.hora_fin_permitida.slice(0, 5) : "";
+      document.getElementById("pol-cuota").value = data.cuota_diaria_litros ?? "";
+      document.getElementById("pol-cooldown").value = data.cooldown_seg ?? 0;
+      document.getElementById("pol-pausa").value = data.ventana_pausa_seg ?? 0;
+      document.getElementById("pol-sin-flujo").value = data.timeout_sin_flujo_seg ?? 15;
+      document.getElementById("chk-pausa-rutinas").checked = Boolean(data.pausa_rutinas);
+
+      actualizarIndicadorConexion();
+    }
+
+    async function cargarConsumoHoy() {
+      const { data } = await db.from("vista_consumo_hoy").select("*").eq("nodo_id", NODO_ID).single();
+      if (!data) return;
+      document.getElementById("litros-hoy").textContent = Number(data.litros_hoy).toFixed(2);
+      document.getElementById("sesiones-hoy").textContent = `${data.sesiones_hoy} sesiones hoy`;
+    }
+
+    async function cargarRutinas() {
+      if (!estadoControl) return;
+      const { data, error } = await db
+        .from("rutina")
+        .select("*")
+        .eq("actuador_id", estadoControl.actuador_id)
+        .order("rutina_id", { ascending: true });
+      if (error || !data) return;
+
+      const tbody = document.getElementById("tabla-rutinas");
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="sub">No hay rutinas creadas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.map(r => {
+        const diasTxt = (r.dias_semana || []).map(d => NOMBRES_DIAS[d]).join(",");
+        let prog = "";
+        if (r.tipo_disparo === "UNICA") {
+          prog = `${r.fecha_unica || "--"} a las ${(r.hora_inicio || "").slice(0,5)}`;
+        } else if (r.tipo_disparo === "INTERVALO") {
+          const rango = (r.hora_inicio && r.hora_fin) ? ` (${r.hora_inicio.slice(0,5)}–${r.hora_fin.slice(0,5)})` : "";
+          prog = `Cada ${r.intervalo_min} min${rango} [${diasTxt}]`;
+        } else if (r.tipo_disparo === "PULSOS") {
+          prog = `${(r.hora_inicio || "").slice(0,5)} · ${r.repeticiones}x (descanso ${r.descanso_seg}s) [${diasTxt}]`;
+        } else {
+          prog = `${(r.hora_inicio || "").slice(0,5)}${r.hora_fin ? "–" + r.hora_fin.slice(0,5) : ""} [${diasTxt}]`;
+        }
+
+        const cierres = [];
+        if (r.limite_litros) cierres.push(`${r.limite_litros} L`);
+        if (r.duracion_seg) cierres.push(`${r.duracion_seg} s`);
+        if (r.hora_fin && r.tipo_disparo === "HORARIO") cierres.push(`hasta ${r.hora_fin.slice(0,5)}`);
+
+        return `
+          <tr>
+            <td><input type="checkbox" ${r.activa ? "checked" : ""} onchange="toggleRutina(${r.rutina_id}, this.checked)" /></td>
+            <td><strong>${r.nombre}</strong></td>
+            <td><span class="tag">${r.tipo_disparo}</span></td>
+            <td>${prog}</td>
+            <td>${cierres.join(" o ") || "Sin límite"}</td>
+            <td><button class="btn-del" onclick="eliminarRutina(${r.rutina_id})">Eliminar</button></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function cargarSesiones() {
+      const { data } = await db
+        .from("sesion_uso")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .order("finalizada_en", { ascending: false })
+        .limit(20);
+      if (!data) return;
+
+      const tbody = document.getElementById("tabla-sesiones");
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="sub">Sin sesiones registradas todavía.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.map(s => {
+        const clsCierre = ["FALLA", "SIN_FLUJO"].includes(s.motivo_cierre) ? "tag-err"
+          : ["LIMITE", "TIMEOUT", "CUOTA", "HORARIO"].includes(s.motivo_cierre) ? "tag-warn" : "";
+        const clsOrigen = s.origen === "OPERADOR" ? "tag-op" : s.origen === "RUTINA" ? "tag-ok" : "";
+        return `
+          <tr>
+            <td>${formatoFecha(s.finalizada_en)}</td>
+            <td><span class="tag ${clsOrigen}">${s.origen || "USUARIO"}</span></td>
+            <td>${Number(s.volumen_total).toFixed(2)}</td>
+            <td>${s.duracion_seg}</td>
+            <td>${Number(s.caudal_promedio).toFixed(2)} L/min</td>
+            <td><span class="tag ${clsCierre}">${s.motivo_cierre}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function cargarAlertas() {
+      const { data } = await db
+        .from("alerta")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .order("creado_en", { ascending: false })
+        .limit(10);
+      if (!data) return;
+
+      const tbody = document.getElementById("tabla-alertas");
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="sub">Sin alertas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.map(a => `
+        <tr>
+          <td>${formatoFecha(a.creado_en)}</td>
+          <td><span class="tag tag-err">${a.tipo}</span></td>
+          <td>${a.detalle || "--"}</td>
+          <td>
+            ${a.atendida
+              ? '<span class="sub">Atendida</span>'
+              : `<button class="btn-sm" onclick="atenderAlerta(${a.alerta_id})">Marcar atendida</button>`}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    // --- ACCIONES ---
+    async function alternarValvula() {
+      if (!estadoControl) return;
+      const abrir = !estadoControl.valvula_activa;
+      const modoOp = abrir ? document.getElementById("chk-override").checked : false;
+      const { error } = await db
+        .from("regla_control")
+        .update({
+          valvula_activa: abrir,
+          modo_operador: modoOp,
+          actualizado_en: new Date().toISOString()
+        })
+        .eq("regla_id", estadoControl.regla_id);
+      if (error) alert("Error: " + error.message);
+      else await cargarControl();
+    }
+
+    async function togglePausaRutinas() {
+      if (!estadoControl) return;
+      const pausada = document.getElementById("chk-pausa-rutinas").checked;
+      await db.from("regla_control").update({
+        pausa_rutinas: pausada,
+        actualizado_en: new Date().toISOString()
+      }).eq("regla_id", estadoControl.regla_id);
+    }
+
+    async function guardarPoliticas() {
+      if (!estadoControl) return;
+      const payload = {
+        limite_litros: numONull(document.getElementById("pol-limite").value),
+        tiempo_max_seg: intONull(document.getElementById("pol-tiempo").value),
+        hora_inicio_permitida: txtONull(document.getElementById("pol-hora-ini").value),
+        hora_fin_permitida: txtONull(document.getElementById("pol-hora-fin").value),
+        cuota_diaria_litros: numONull(document.getElementById("pol-cuota").value),
+        cooldown_seg: intONull(document.getElementById("pol-cooldown").value) ?? 0,
+        ventana_pausa_seg: intONull(document.getElementById("pol-pausa").value) ?? 0,
+        timeout_sin_flujo_seg: intONull(document.getElementById("pol-sin-flujo").value) ?? 0,
+        actualizado_en: new Date().toISOString()
+      };
+
+      if (!payload.limite_litros || payload.limite_litros <= 0 || !payload.tiempo_max_seg || payload.tiempo_max_seg <= 0) {
+        alert("El límite por sesión y el tiempo máximo deben ser mayores a 0.");
+        return;
+      }
+
+      const { error } = await db.from("regla_control").update(payload).eq("regla_id", estadoControl.regla_id);
+      const msg = document.getElementById("msg-politicas");
+      if (error) {
+        msg.textContent = "Error: " + error.message;
+      } else {
+        msg.textContent = "Políticas guardadas correctamente.";
+        setTimeout(() => (msg.textContent = ""), 3000);
+        await cargarControl();
+      }
+    }
+
+    function limpiarBloqueos() {
+      document.getElementById("pol-hora-ini").value = "";
+      document.getElementById("pol-hora-fin").value = "";
+      document.getElementById("pol-cuota").value = "";
+      document.getElementById("pol-cooldown").value = 0;
+      guardarPoliticas();
+    }
+
+    function actualizarCamposRutina() {
+      const tipo = document.getElementById("rut-tipo").value;
+      document.getElementById("wrap-fecha").classList.toggle("hidden", tipo !== "UNICA");
+      document.getElementById("wrap-dias").classList.toggle("hidden", tipo === "UNICA");
+      document.getElementById("wrap-intervalo").classList.toggle("hidden", tipo !== "INTERVALO");
+      document.getElementById("wrap-descanso").classList.toggle("hidden", tipo !== "PULSOS");
+      document.getElementById("wrap-rep").classList.toggle("hidden", tipo !== "PULSOS");
+      document.getElementById("wrap-hora-fin").classList.toggle("hidden", tipo === "UNICA" || tipo === "PULSOS");
+    }
+
+    async function crearRutina() {
+      if (!estadoControl) return;
+      const tipo = document.getElementById("rut-tipo").value;
+      const nombre = txtONull(document.getElementById("rut-nombre").value);
+      if (!nombre) { alert("Escribe un nombre para la rutina."); return; }
+
+      const dias = Array.from(document.querySelectorAll(".chk-dia:checked")).map(c => Number(c.value));
+      const payload = {
+        actuador_id: estadoControl.actuador_id,
+        nombre,
+        activa: false,
+        tipo_disparo: tipo,
+        hora_inicio: txtONull(document.getElementById("rut-hora-ini").value),
+        hora_fin: (tipo === "HORARIO" || tipo === "INTERVALO") ? txtONull(document.getElementById("rut-hora-fin").value) : null,
+        fecha_unica: tipo === "UNICA" ? txtONull(document.getElementById("rut-fecha").value) : null,
+        dias_semana: tipo === "UNICA" ? [1,2,3,4,5,6,7] : (dias.length ? dias : [1,2,3,4,5,6,7]),
+        intervalo_min: tipo === "INTERVALO" ? intONull(document.getElementById("rut-intervalo").value) : null,
+        limite_litros: numONull(document.getElementById("rut-litros").value),
+        duracion_seg: intONull(document.getElementById("rut-duracion").value),
+        descanso_seg: tipo === "PULSOS" ? intONull(document.getElementById("rut-descanso").value) : null,
+        repeticiones: tipo === "PULSOS" ? (intONull(document.getElementById("rut-rep").value) || 1) : 1
+      };
+
+      if (tipo === "INTERVALO" && !payload.intervalo_min) {
+        alert("Indica cada cuántos minutos debe ejecutarse el intervalo.");
+        return;
+      }
+      if (tipo === "UNICA" && !payload.fecha_unica) {
+        alert("Selecciona la fecha para la rutina única.");
+        return;
+      }
+      if (tipo === "PULSOS" && (!payload.duracion_seg || !payload.descanso_seg)) {
+        alert("En modo PULSOS indica duración activa y segundos de descanso.");
+        return;
+      }
+      if (!payload.limite_litros && !payload.duracion_seg && !payload.hora_fin) {
+        alert("Define al menos una condición de cierre (litros, duración o hora fin).");
+        return;
+      }
+
+      const { error } = await db.from("rutina").insert(payload);
+      if (error) alert("Error creando rutina: " + error.message);
+      else {
+        document.getElementById("rut-nombre").value = "";
+        await cargarRutinas();
+      }
+    }
+
+    async function toggleRutina(id, activa) {
+      const { error } = await db.from("rutina").update({ activa, actualizado_en: new Date().toISOString() }).eq("rutina_id", id);
+      if (error) alert("Error actualizando rutina: " + error.message);
+    }
+
+    async function eliminarRutina(id) {
+      if (!confirm("¿Eliminar esta rutina?")) return;
+      const { error } = await db.from("rutina").delete().eq("rutina_id", id);
+      if (error) alert("Error eliminando rutina: " + error.message);
+      else await cargarRutinas();
+    }
+
+    async function atenderAlerta(id) {
+      await db.from("alerta").update({ atendida: true }).eq("alerta_id", id);
+      await cargarAlertas();
+    }
+
+    function suscribir() {
+      db.channel("panel-operador")
+        .on("postgres_changes", { event: "*", schema: "public", table: "nodo" }, cargarControl)
+        .on("postgres_changes", { event: "*", schema: "public", table: "actuador" }, cargarControl)
+        .on("postgres_changes", { event: "*", schema: "public", table: "regla_control" }, cargarControl)
+        .on("postgres_changes", { event: "*", schema: "public", table: "rutina" }, cargarRutinas)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "sesion_uso" }, () => {
+          cargarSesiones();
+          cargarConsumoHoy();
+        })
+        .on("postgres_changes", { event: "*", schema: "public", table: "alerta" }, cargarAlertas)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "lectura" }, (payload) => {
+          if (payload.new.sensor_id !== SENSOR_ID) return;
+          caudalEnVivo = Number(payload.new.valor);
+          ultimaLecturaRecibidaMs = Date.now();
+          document.getElementById("caudal-actual").textContent = caudalEnVivo.toFixed(2);
+        })
+        .subscribe();
+    }
+
+    (async () => {
+      actualizarCamposRutina();
+      await cargarControl();
+      await Promise.all([cargarConsumoHoy(), cargarRutinas(), cargarSesiones(), cargarAlertas()]);
+      inicializarGrafica();
+      suscribir();
+      setInterval(tickGrafica, INTERVALO_GRAFICA_MS);
+    })();
+  </script>
+</body>
+</html>
