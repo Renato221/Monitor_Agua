@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitor IoT de Agua</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1100px; margin: 0 auto; display: grid; gap: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .online { background: rgba(34,197,94,.15); color: var(--green); border: 1px solid var(--green); }
+    .offline { background: rgba(239,68,68,.15); color: var(--red); border: 1px solid var(--red); }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px;
+    }
+    .metric { font-size: 2rem; font-weight: 700; margin: 6px 0 0; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .controls { display: flex; flex-direction: column; gap: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); flex: 1; min-width: 120px; }
+    input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.95rem;
+    }
+    button {
+      border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600;
+      cursor: pointer; font-size: 0.95rem; transition: opacity .15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-open { background: var(--green); color: #052e16; }
+    .btn-close { background: var(--red); color: #fff; }
+    .btn-save { background: var(--accent); color: #082f49; }
+    .btn-sm { padding: 5px 10px; font-size: 0.8rem; background: var(--border); color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .tag {
+      padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700;
+      background: rgba(56,189,248,.15); color: var(--accent);
+    }
+    .tag-warn { background: rgba(245,158,11,.18); color: var(--amber); }
+    .tag-err { background: rgba(239,68,68,.18); color: var(--red); }
+    .table-wrap { overflow-x: auto; }
+    .chart-box { position: relative; height: 260px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 id="nodo-titulo">Monitor de Agua — ducha_1</h1>
+        <div class="sub" id="ultima-conexion">Última conexión: --</div>
+      </div>
+      <span id="badge-estado" class="badge offline">● Desconectado</span>
+    </header>
+
+    <!-- Métricas principales -->
+    <div class="grid-3">
+      <div class="card">
+        <div class="sub">Caudal actual</div>
+        <div class="metric"><span id="caudal-actual">0.00</span> <small style="font-size:1rem">L/min</small></div>
+        <div class="sub" id="estado-fisico">Válvula física: --</div>
+      </div>
+      <div class="card">
+        <div class="sub">Volumen auditado (sesiones)</div>
+        <div class="metric"><span id="volumen-total">0.00</span> <small style="font-size:1rem">L</small></div>
+        <div class="sub" id="total-sesiones">0 sesiones registradas</div>
+      </div>
+      <div class="card">
+        <div class="sub">Límite configurado</div>
+        <div class="metric"><span id="limite-actual">--</span> <small style="font-size:1rem">L</small></div>
+        <div class="sub" id="tiempo-max-actual">Tiempo máx.: -- s</div>
+      </div>
+    </div>
+
+    <!-- Control + Gráfica en vivo -->
+    <div class="grid-2">
+      <div class="card controls">
+        <h2>Control de Electroválvula</h2>
+        <button id="btn-valvula" class="btn-open" onclick="alternarValvula()">Abrir Válvula</button>
+        <div class="sub" id="estado-orden">Orden en nube: --</div>
+        <hr style="border:0; border-top:1px solid var(--border); width:100%;" />
+        <div class="row">
+          <label>
+            Límite (Litros)
+            <input type="number" id="input-limite" step="0.5" min="0.5" value="40" />
+          </label>
+          <label>
+            Tiempo máx. (seg)
+            <input type="number" id="input-tiempo" step="10" min="10" value="900" />
+          </label>
+          <button class="btn-save" onclick="guardarLimites()">Guardar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Caudal en Tiempo Real (L/min)</h2>
+        <div class="chart-box">
+          <canvas id="grafica-caudal"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Historial de sesiones -->
+    <div class="card">
+      <h2>Historial de Sesiones (Auditoría)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha y hora</th>
+              <th>Volumen (L)</th>
+              <th>Duración (s)</th>
+              <th>Caudal prom. (L/min)</th>
+              <th>Motivo cierre</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-sesiones">
+            <tr><td colspan="5" class="sub">Sin sesiones registradas todavía.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Alertas -->
+    <div class="card">
+      <h2>Alertas del Sistema</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Tipo</th>
+              <th>Detalle</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-alertas">
+            <tr><td colspan="4" class="sub">Sin alertas.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- REEMPLAZA CON TUS CREDENCIALES DE SUPABASE ---
+    const SUPABASE_URL = "https://rjdakmpzllpcokimkmvs.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_so4LnZBRNa6NLWwbk4Ackw_cSLcN587";
+    const NODO_ID = "ducha_1";
+    const SENSOR_ID = 1;
+
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let estadoControl = null;
+    let ultimaConexionISO = null;
+
+    // Configurar gráfica Chart.js
+    const ctx = document.getElementById("grafica-caudal").getContext("2d");
+    const grafica = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [{
+          label: "Caudal (L/min)",
+          data: [],
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.15)",
+          fill: true,
+          tension: 0.3
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: {
+          x: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" } },
+          y: { beginAtZero: true, ticks: { color: "#94a3b8" }, grid: { color: "#334155" } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    function formatoFecha(iso) {
+      if (!iso) return "--";
+      return new Date(iso).toLocaleString("es-MX", { hour12: false });
+    }
+
+    function formatoHora(iso) {
+      return new Date(iso).toLocaleTimeString("es-MX", { hour12: false });
+    }
+
+    function actualizarIndicadorConexion() {
+      const badge = document.getElementById("badge-estado");
+      document.getElementById("ultima-conexion").textContent =
+        "Última conexión: " + formatoFecha(ultimaConexionISO);
+
+      if (!ultimaConexionISO) return;
+      const diffSeg = (Date.now() - new Date(ultimaConexionISO).getTime()) / 1000;
+      if (diffSeg <= 20) {
+        badge.className = "badge online";
+        badge.textContent = "● En línea";
+      } else {
+        badge.className = "badge offline";
+        badge.textContent = "● Desconectado";
+      }
+    }
+
+    async function cargarControl() {
+      const { data, error } = await db
+        .from("vista_control_nodo")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .single();
+
+      if (error || !data) {
+        console.error("Error cargando control:", error);
+        return;
+      }
+
+      estadoControl = data;
+      ultimaConexionISO = data.ultima_conexion;
+      document.getElementById("nodo-titulo").textContent = `${data.nombre} (${data.nodo_id})`;
+      document.getElementById("limite-actual").textContent = data.limite_litros;
+      document.getElementById("tiempo-max-actual").textContent = `Tiempo máx.: ${data.tiempo_max_seg} s`;
+      document.getElementById("input-limite").value = data.limite_litros;
+      document.getElementById("input-tiempo").value = data.tiempo_max_seg;
+      document.getElementById("estado-fisico").textContent =
+        "Válvula física: " + (data.estado_actual ? "ABIERTA" : "CERRADA");
+      document.getElementById("estado-orden").textContent =
+        "Orden en nube: " + (data.valvula_activa ? "Activa (Abrir)" : "Inactiva (Cerrar)");
+
+      const btn = document.getElementById("btn-valvula");
+      if (data.valvula_activa) {
+        btn.textContent = "Cerrar Válvula";
+        btn.className = "btn-close";
+      } else {
+        btn.textContent = "Abrir Válvula";
+        btn.className = "btn-open";
+      }
+      actualizarIndicadorConexion();
+    }
+
+    async function cargarLecturas() {
+      const { data, error } = await db
+        .from("lectura")
+        .select("valor, creado_en")
+        .eq("sensor_id", SENSOR_ID)
+        .order("creado_en", { ascending: false })
+        .limit(25);
+
+      if (error || !data) return;
+      const ordenadas = data.reverse();
+      grafica.data.labels = ordenadas.map(r => formatoHora(r.creado_en));
+      grafica.data.datasets[0].data = ordenadas.map(r => r.valor);
+      grafica.update();
+
+      const ultima = ordenadas[ordenadas.length - 1];
+      document.getElementById("caudal-actual").textContent =
+        ultima ? Number(ultima.valor).toFixed(2) : "0.00";
+    }
+
+    async function cargarSesiones() {
+      const { data, error } = await db
+        .from("sesion_uso")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .order("finalizada_en", { ascending: false })
+        .limit(20);
+
+      if (error || !data) return;
+      const totalLitros = data.reduce((acc, s) => acc + Number(s.volumen_total), 0);
+      document.getElementById("volumen-total").textContent = totalLitros.toFixed(2);
+      document.getElementById("total-sesiones").textContent = `${data.length} sesiones recientes`;
+
+      const tbody = document.getElementById("tabla-sesiones");
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="sub">Sin sesiones registradas todavía.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.map(s => {
+        const clase = s.motivo_cierre === "FALLA" ? "tag-err" :
+                      s.motivo_cierre === "LIMITE" || s.motivo_cierre === "TIMEOUT" ? "tag-warn" : "";
+        return `
+          <tr>
+            <td>${formatoFecha(s.finalizada_en)}</td>
+            <td>${Number(s.volumen_total).toFixed(2)}</td>
+            <td>${s.duracion_seg}</td>
+            <td>${Number(s.caudal_promedio).toFixed(2)}</td>
+            <td><span class="tag ${clase}">${s.motivo_cierre}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function cargarAlertas() {
+      const { data, error } = await db
+        .from("alerta")
+        .select("*")
+        .eq("nodo_id", NODO_ID)
+        .order("creado_en", { ascending: false })
+        .limit(10);
+
+      if (error || !data) return;
+      const tbody = document.getElementById("tabla-alertas");
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="sub">Sin alertas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.map(a => `
+        <tr>
+          <td>${formatoFecha(a.creado_en)}</td>
+          <td><span class="tag tag-err">${a.tipo}</span></td>
+          <td>${a.detalle || "--"}</td>
+          <td>
+            ${a.atendida
+              ? '<span class="sub">Atendida</span>'
+              : `<button class="btn-sm" onclick="atenderAlerta(${a.alerta_id})">Marcar atendida</button>`}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function alternarValvula() {
+      if (!estadoControl) return;
+      const nuevoEstado = !estadoControl.valvula_activa;
+      const { error } = await db
+        .from("regla_control")
+        .update({ valvula_activa: nuevoEstado, actualizado_en: new Date().toISOString() })
+        .eq("regla_id", estadoControl.regla_id);
+
+      if (error) alert("Error al cambiar estado: " + error.message);
+      else await cargarControl();
+    }
+
+    async function guardarLimites() {
+      if (!estadoControl) return;
+      const limite = parseFloat(document.getElementById("input-limite").value);
+      const tiempo = parseInt(document.getElementById("input-tiempo").value, 10);
+      if (isNaN(limite) || limite <= 0 || isNaN(tiempo) || tiempo <= 0) {
+        alert("Ingresa valores mayores a 0.");
+        return;
+      }
+      const { error } = await db
+        .from("regla_control")
+        .update({
+          limite_litros: limite,
+          tiempo_max_seg: tiempo,
+          actualizado_en: new Date().toISOString()
+        })
+        .eq("regla_id", estadoControl.regla_id);
+
+      if (error) alert("Error al guardar límites: " + error.message);
+      else await cargarControl();
+    }
+
+    async function atenderAlerta(id) {
+      await db.from("alerta").update({ atendida: true }).eq("alerta_id", id);
+      await cargarAlertas();
+    }
+
+    function suscribirTiempoReal() {
+      db.channel("monitor-agua")
+        .on("postgres_changes", { event: "*", schema: "public", table: "nodo" }, cargarControl)
+        .on("postgres_changes", { event: "*", schema: "public", table: "actuador" }, cargarControl)
+        .on("postgres_changes", { event: "*", schema: "public", table: "regla_control" }, cargarControl)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "lectura" }, cargarLecturas)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "sesion_uso" }, cargarSesiones)
+        .on("postgres_changes", { event: "*", schema: "public", table: "alerta" }, cargarAlertas)
+        .subscribe();
+    }
+
+    // Inicialización
+    (async () => {
+      await Promise.all([cargarControl(), cargarLecturas(), cargarSesiones(), cargarAlertas()]);
+      suscribirTiempoReal();
+      setInterval(actualizarIndicadorConexion, 5000);
+    })();
+  </script>
+</body>
+</html>
